@@ -29,6 +29,7 @@
     .download { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; min-width: 158px; padding: 10px 25px; border: 1px solid #111; background: #111; color: #fff; font-size: 15px; font-weight: 600; text-decoration: none; }
     .download:hover { background: #333; border-color: #333; }
     .filename { display: block; margin-top: 9px; color: var(--muted); font: 12px/1.6 Consolas, monospace; }
+    .download-note { margin: 12px 0 0; color: var(--muted); font-size: 13px; }
     .meta { display: flex; gap: 12px 30px; flex-wrap: wrap; margin: 0; padding: 16px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--text); font-size: 13px; color: var(--muted); }
     .meta div { display: flex; gap: 10px; }
     .meta dt, .meta dd { margin: 0; }
@@ -53,10 +54,16 @@
     .install ol { margin: 0; padding-left: 22px; }
     .install li { padding-left: 4px; margin-bottom: 6px; }
     .install .note { margin-top: 14px; }
+    .terms { border-top: 1px solid var(--text); }
+    .terms > p { margin: 0 0 18px; color: var(--muted); font-size: 14px; }
+    .terms ol { margin: 0; padding-left: 22px; }
+    .terms li { margin-bottom: 14px; padding-left: 4px; }
+    .terms li:last-child { margin-bottom: 0; }
+    .terms strong { font-weight: 650; }
     footer { display: flex; justify-content: space-between; gap: 16px; padding: 20px 0 30px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
     @media (max-width: 640px) {
       .page { width: calc(100% - 36px); }
-      .header { min-height: 68px; gap: 12px; }
+      .header { min-height: 68px; gap: 12px; flex-wrap: wrap; padding: 16px 0; }
       nav { gap: 16px; font-size: 13px; }
       .brand { font-size: 13px; }
       .brand span { padding: 0 5px; }
@@ -77,7 +84,7 @@
   <div class="page">
     <header class="header">
       <a class="brand" href="#top" aria-label="返回页首">NFLSOJ<span>/</span>Toolbox</a>
-      <nav aria-label="页面导航"><a href="#features">功能</a><a href="#settings">设置</a><a href="#install">安装</a></nav>
+      <nav aria-label="页面导航"><a href="#features">功能</a><a href="#settings">设置</a><a href="#install">安装</a><a href="#terms">协议</a></nav>
     </header>
     <main id="top">
       <div class="intro">
@@ -89,6 +96,7 @@
         <div class="download-area">
           <a class="download" href="https://michaelunhappy-code.github.io/webos/nflsoi.user.js">下载脚本</a>
           <span class="filename">nflsoi.user.js</span>
+          <p class="download-note">下载前请阅读<a href="#terms">使用协议与免责声明</a>。</p>
         </div>
       </div>
       <dl class="meta">
@@ -152,6 +160,16 @@
           </ol>
           <p class="note">若下载链接直接显示源码，可复制全部内容，在 Tampermonkey 中新建脚本、粘贴并保存。</p>
         </div>
+      </section>
+      <section class="terms" id="terms" aria-labelledby="terms-title">
+        <h2 id="terms-title">使用协议与免责声明</h2>
+        <p>请在下载、安装或使用本脚本前阅读以下条款。如不同意，请勿使用。</p>
+        <ol>
+          <li><strong>个人开发。</strong>NFLSOJ Toolbox 由作者本人开发，并以个人名义维护和发布，属于非官方工具，不代表 NFLSOJ 官方。第三方组件及站点内容的权利归各自权利人所有。</li>
+          <li><strong>使用要求。</strong>使用者应遵守适用法律、网站规定和比赛规则，仅处理自己有权访问和使用的内容。不得利用本脚本作弊、侵犯他人权益或违规传播题面、代码及视频；使用者应对自己的使用行为负责。</li>
+          <li><strong>按现状提供。</strong>本脚本不保证无错误、持续可用或兼容网站后续更新。请自行评估使用风险，备份重要数据，并以网站实际记录为准。</li>
+          <li><strong>责任限制。在适用法律允许的范围内，作者不对因使用或无法使用本脚本造成的数据丢失、账号限制、比赛成绩影响及其他损失承担责任。</strong>本条不排除或限制依法不得免除的责任，包括人身损害责任，以及因作者故意或重大过失造成财产损失的责任。</li>
+        </ol>
       </section>
     </main>
     <footer><span>NFLSOJ Toolbox</span><span>设置、题号缓存与错题记录均保存在本地。</span></footer>
