@@ -508,7 +508,8 @@ body:has(.expanded){overflow:hidden}
       <div class="eBody" id="editOptions">
         <div id="cropTools">
           <div class="quick"><button id="detect" class="btn soft" data-i="focus">自动识别</button><button id="full" class="btn" data-i="expand">全图</button><button id="rotate" class="btn" data-i="rotate">旋转</button></div>
-          <p class="hint">拖动四角或边上的圆点框住试卷。切到「滤镜」即可查看透视校正效果。</p>
+          <div class="quick" style="margin-top:10px"><button class="btn" id="growCrop">外扩</button><button class="btn" id="shrinkCrop">内收</button><button class="btn" id="undoCrop">撤回</button></div>
+          <p class="hint">框选过紧时点「外扩」，过宽时点「内收」。也可拖动四角或边上的圆点。切到「滤镜」即可查看透视校正效果。</p>
         </div>
         <div id="filterTools" hidden>
           <div class="quick"><button class="fChoice" data-mode="raw" data-i="image">原图</button><button class="fChoice" data-mode="scan" data-i="scan">扫描模式</button><button class="fChoice" data-mode="clean" data-i="eraser">去手写</button></div>
@@ -570,7 +571,115 @@ function imageEngine(){
     return t.slice(k).concat(t.slice(0,k))
   }
   // Try several luminance cuts. Penalize the table, small text blocks and noisy outlines.
-  function detect({data,w,h,fast=false}){
+  // Fit persistent transitions on four sides independently. Allow either contrast polarity.
+  function detect(input){
+    const {data,w,h,fast=false}=input;
+    if(Math.min(w,h)<55)return null;
+    const lum=new Uint8Array(w*h);
+    for(let i=0;i<lum.length;i++)lum[i]=(data[i*4]*77+data[i*4+1]*150+data[i*4+2]*29)>>8;
+    const N=fast?29:53;
+    function side(vertical,reverse){
+      const L=vertical?w:h,B=vertical?h:w,step=(vertical?1:w)*(reverse?-1:1);
+      const r=Math.max(2,Math.round(L*.006)),tol=Math.max(1.8,L*.004);
+      const tracks=[];
+      for(let k=0;k<N;k++){
+        const x=Math.round((.07+.86*k/(N-1))*(B-1));
+        const start=x*(vertical?w:1)+(reverse?(L-1)*(vertical?1:w):0);
+        const row=[];
+        for(let y=r+1;y<L*.49;y++){
+          const j=start+y*step;
+          const a=lum[j-r*step],b=lum[j+(r-1)*step],d=b-a;
+          if(Math.abs(d)<6||b<83)continue;
+          const a2=lum[j-(2*r+1)*step],b2=lum[j+2*r*step];
+          if(a2===undefined||y<2*r+1||(b2-a2)*Math.sign(d)<Math.min(5,.3*Math.abs(d)))continue;
+          let peak=0,at=y;
+          for(let t=-r+1;t<r;t++){
+            const z=(lum[j+t*step]-lum[j+(t-1)*step])*Math.sign(d);
+            if(z>peak){peak=z;at=y+t}
+          }
+          if(peak<Math.max(2,Math.abs(d)*.14))continue;
+          const wt=(.6+Math.min(1,Math.abs(d)/48))*(d<0?.82:1)/(1+row.length*.25);
+          const prev=row.at(-1);
+          if(prev&&Math.abs(prev.y-at)<2*r){if(wt>prev.wt)Object.assign(prev,{y:at-.5,wt});continue}
+          row.push({x,y:at-.5,wt});if(row.length>=6)break
+        }
+        tracks.push(row)
+      }
+      let best=0,fit=null;
+      function assess(m,b){
+        if(Math.abs(m)>.93||b+m*B*.5<0||b+m*B*.5>.44*L)return;
+        let sx=0,sy=0,xx=0,xy=0,sw=0,hits=0,min=B,max=0;
+        for(const row of tracks){
+          let top=0,pick=null;
+          for(const p of row){
+            const delta=Math.abs(p.y-m*p.x-b);
+            if(delta>tol)continue;
+            const weight=p.wt*(1-.45*delta/tol);
+            if(weight>top){top=weight;pick=p}
+          }
+          if(!pick)continue;
+          const {x,y}=pick;hits++;min=Math.min(min,x);max=Math.max(max,x);
+          sx+=top*x;sy+=top*y;xx+=top*x*x;xy+=top*x*y;sw+=top
+        }
+        if(hits<N*.34||max-min<B*.32)return;
+        const score=sw*(1-(b+m*B*.5)/L*.65);
+        if(score<=best)return;
+        const slope=(xy*sw-sx*sy)/(xx*sw-sx*sx);
+        best=score;fit={m:slope,b:(sy-slope*sx)/sw,hits}
+      }
+      for(let i=0;i<N;i+=fast?3:4)for(let j=i+Math.ceil(N*.28);j<N;j+=fast?3:4){
+        for(const a of tracks[i].slice(0,4))for(const b of tracks[j].slice(0,4)){
+          const m=(b.y-a.y)/(b.x-a.x);assess(m,a.y-m*a.x)
+        }
+      }
+      if(!fit)return null;
+      assess(fit.m,fit.b);
+      if(reverse){fit.m=-fit.m;fit.b=L-1-fit.b}
+      return fit
+    }
+    const l=side(true,false),r=side(true,true),t=side(false,false),b=side(false,true);
+    function join(a,c){
+      const x=(a.b+a.m*c.b)/(1-a.m*c.m);
+      return [x/(w-1),(c.b+c.m*x)/(h-1)]
+    }
+    const legacy=brightnessQuad(input);
+    let edges=null;
+    if(l&&r&&t&&b){
+      const q=[join(l,t),join(r,t),join(r,b),join(l,b)];
+      if(q.every(p=>p.every(v=>v>=-.024&&v<=1.024))){
+        const norm=q.map(p=>p.map(x=>clamp(x,0,1)));
+        if(good(norm)&&area(norm)>.145&&Math.abs(l.m-r.m)<.78&&Math.abs(t.m-b.m)<.78)edges=norm
+      }
+    }
+    function credible(q){
+      if(!q)return false;
+      let confirmed=0;
+      for(let i=0;i<4;i++){
+        const a=q[i],z=q[(i+1)%4],dx=(z[0]-a[0])*(w-1),dy=(z[1]-a[1])*(h-1),len=Math.hypot(dx,dy);
+        let pos=0,neg=0;
+        const gap=Math.max(3,Math.min(w,h)*.013);
+        for(let k=1;k<32;k++){
+          const x=a[0]*(w-1)+dx*k/32,y=a[1]*(h-1)+dy*k/32;
+          function sample(d){
+            const u=Math.round(x-d*dy/len),v=Math.round(y+d*dx/len);
+            return u<0||v<0||u>=w||v>=h?NaN:lum[u+w*v]
+          }
+          const inside=sample(gap),outside=sample(-gap),d=inside-outside;
+          if(inside<80||!Number.isFinite(d))continue;
+          if(d>=5)pos++;if(d<=-5)neg++
+        }
+        if(Math.max(pos,neg)>=15)confirmed++
+      }
+      return confirmed>=3
+    }
+    const ok=credible(legacy);
+    let q=credible(edges)&&(!ok||area(edges)>.91*area(legacy))?edges:ok?legacy:null;
+    if(!q)return null;
+    const cx=q.reduce((a,p)=>a+p[0],0)/4,cy=q.reduce((a,p)=>a+p[1],0)/4;
+    const padded=q.map(([x,y])=>[clamp(cx+(x-cx)*1.009,0,1),clamp(cy+(y-cy)*1.009,0,1)]);
+    return good(padded)?padded:q
+  }
+  function brightnessQuad({data,w,h,fast=false}){
     const n=w*h,lum=new Uint8Array(n),hist=new Uint32Array(256);
     let total=0;
     for(let i=0;i<n;i++){let j=i*4,v=(data[j]*77+data[j+1]*150+data[j+2]*29)>>8;lum[i]=v;hist[v]++;total+=v}
@@ -1244,7 +1353,7 @@ async function decode(blob,limit=4096){
 function pixels(c){return {data:ctx(c,true).getImageData(0,0,c.width,c.height).data,w:c.width,h:c.height}}
 function fromPixels(d,w,h,c=canvas()){c.width=w;c.height=h;ctx(c).putImageData(new ImageData(d,w,h),0,0);return c}
 async function detectImage(img,fast=false){
-  const W=img.videoWidth||img.width,H=img.videoHeight||img.height,s=Math.min(1,(fast?250:530)/Math.max(W,H));
+  const W=img.videoWidth||img.width,H=img.videoHeight||img.height,s=Math.min(1,(fast?300:760)/Math.max(W,H));
   if(!(W&&H))return null;
   const temp=drawPixels(img,Math.max(2,Math.round(W*s)),Math.max(2,Math.round(H*s))),arg=pixels(temp);
   release(temp);return compute('detect',{...arg,fast})
@@ -1686,7 +1795,18 @@ function stopCamera(){
   ++camSeq;connecting=false;clearTimeout(liveTimer);const old=stream;stream=null;old?.getTracks().forEach(t=>t.stop());video.srcObject=null;torch=false;
   idleCam('轻触快门，开启相机','也可以直接导入本地试卷图片')
 }
+let trackedQuad=null,misses=0;
+function trackEdges(q){
+  if(!q){if(++misses>2)showQuad(null);return}
+  misses=0;
+  if(trackedQuad){
+    const shift=Math.max(...q.map(([x,y],i)=>Math.hypot(x-trackedQuad[i][0],y-trackedQuad[i][1])));
+    if(shift<.075)q=q.map((p,i)=>p.map((v,k)=>trackedQuad[i][k]+(v-trackedQuad[i][k])*(shift<.012?.24:.62)))
+  }
+  trackedQuad=q;showQuad(q)
+}
 function showQuad(q){
+  if(!q){trackedQuad=null;misses=0}
   $('camera').classList.toggle('hasQuad',!!q);
   const box=$('outline');box.querySelector('polygon').setAttribute('points',q?q.map(p=>p.join(',')).join(' '):'');
   if(!q)return;
@@ -1698,7 +1818,7 @@ async function liveProbe(seq){
   if(!stream||seq!==camSeq)return;
   if(prefs.auto&&!probePending&&!busy&&!modalOpen()&&!document.hidden&&video.readyState>=2){
     probePending=true;
-    try{const q=await detectImage(video,true);if(seq===camSeq&&prefs.auto)showQuad(q)}catch{}finally{probePending=false}
+    try{const q=await detectImage(video,true);if(seq===camSeq&&prefs.auto)trackEdges(q)}catch{}finally{probePending=false}
   }
   if(seq===camSeq)liveTimer=setTimeout(()=>liveProbe(seq),320)
 }
@@ -1803,7 +1923,7 @@ async function openEditor(i,tab='filter'){
   try{src=await decode(await original(page.id),2100)}
   catch(e){if(pausedForEditor)startCamera();throw e}
   finally{finishTask()}
-  ed={i,src,cfg:clone(page.cfg),out:null,raw:null,brush:'erase',showPen:false,undo:[],redo:[],tab:'',view:{s:1,x:0,y:0},token:0,compare:false,waiting:false,pointers:new Map(),action:null};
+  ed={i,src,crops:[],cfg:clone(page.cfg),out:null,raw:null,brush:'erase',showPen:false,undo:[],redo:[],tab:'',view:{s:1,x:0,y:0},token:0,compare:false,waiting:false,pointers:new Map(),action:null};
   $('editTitle').textContent='编辑页面 · '+(i+1)+' / '+doc.pages.length;
   $('applyAll').checked=false;$('applyLine').hidden=doc.pages.length<2;
   $('strength').value=ed.cfg.strength;$('pencil').value=ed.cfg.pencil;$('bluePen').checked=ed.cfg.blue;$('redPen').checked=ed.cfg.red;
@@ -1907,6 +2027,7 @@ $$('[data-level]').forEach(b=>b.onclick=()=>{ed.cfg.blackLevel=+b.dataset.level;
 $('showPen').onclick=()=>{ed.showPen=!ed.showPen;refreshInk()};
 $('compare').onclick=()=>{if(!ed||ed.waiting)return;ed.compare=!ed.compare;pressed($('compare'),ed.compare);paintPreview()};
 function renderCrop(){
+  $("undoCrop").disabled=!ed.crops.length;
   clearTimeout(drawTimer);ed.token++;ed.waiting=false;$('waiting').hidden=true;
   const {src,cfg}=ed,r=cfg.rot;
   preview.width=r%2?src.height:src.width;preview.height=r%2?src.width:src.height;
@@ -1936,9 +2057,21 @@ function drawCrop(){
   layer.innerHTML='<path d="M0 0H'+w+'V'+h+'H0ZM'+path+'Z" fill="#081326" opacity=".56" fill-rule="evenodd"/><polygon points="'+path+'" fill="#3567ff" fill-opacity=".055" stroke="#3266fa" stroke-width="2.6"/>'+
     p.map(([x,y],i)=>'<circle cx="'+x+'" cy="'+y+'" r="'+(i<4?8:5.7)+'" stroke="#3167fa" stroke-width="2.6" fill="#fff"/>').join('')
 }
-$('rotate').onclick=()=>{ed.cfg.rot=(ed.cfg.rot+1)%4;renderCrop()};
-$('full').onclick=()=>{ed.cfg.q=freshQuad();fitBoard()};
-$('detect').onclick=()=>run(async()=>{const self=ed;const q=await detectImage(ed.src);if(self!==ed)return;if(!q){toast('没有识别到完整边缘，请拖动四角框选');return}ed.cfg.q=q;fitBoard()});
+function rememberCrop(){
+  ed.crops.push({q:clone(ed.cfg.q),rot:ed.cfg.rot});if(ed.crops.length>35)ed.crops.shift();
+  $('undoCrop').disabled=false
+}
+function adjustCrop(scale){
+  const q=ed.cfg.q,mid=[0,1].map(k=>q.reduce((s,p)=>s+p[k],0)/4);
+  const v=q.map(p=>p.map((x,k)=>clamp(mid[k]+(x-mid[k])*scale,0,1)));
+  if(core.good(v)){rememberCrop();ed.cfg.q=v;fitBoard()}
+}
+$('growCrop').onclick=()=>adjustCrop(1.035);
+$('shrinkCrop').onclick=()=>adjustCrop(1/1.035);
+$('undoCrop').onclick=()=>{if(ed.crops.length){Object.assign(ed.cfg,ed.crops.pop());renderCrop()}};
+$('rotate').onclick=()=>{rememberCrop();ed.cfg.rot=(ed.cfg.rot+1)%4;renderCrop()};
+$('full').onclick=()=>{rememberCrop();ed.cfg.q=freshQuad();fitBoard()};
+$('detect').onclick=()=>run(async()=>{const self=ed;const q=await detectImage(ed.src);if(self!==ed)return;if(!q){toast('没有识别到完整边缘，请拖动四角框选');return}rememberCrop();ed.cfg.q=q;fitBoard()});
 function zoomTo(level,cx,cy){
   if(!ed)return;const v=ed.view,s=clamp(level,1,7),k=s/v.s,br=board.getBoundingClientRect();
   const dx=cx==null?0:cx-br.left-br.width/2,dy=cy==null?0:cy-br.top-(br.height-57)/2;
@@ -1992,7 +2125,7 @@ board.onpointerdown=e=>{
     const r=surface.getBoundingClientRect(),p=normXY(x,y);
     let min=e.pointerType==='mouse'?20:31,best=-1;
     cropHandles().forEach(([a,b],i)=>{let d=Math.hypot((p[0]-a)*r.width,(p[1]-b)*r.height);if(d<min){best=i;min=d}});
-    if(best>=0){ed.action={type:'crop',k:best,start:p,initial:cropPoints()};loupe(cropHandles()[best],x,y);return}
+    if(best>=0){rememberCrop();ed.action={type:'crop',k:best,start:p,initial:cropPoints()};loupe(cropHandles()[best],x,y);return}
   }
   if(ed.tab==='paint'&&ed.brush!=='move'){startStroke(x,y);return}
   ed.action={type:'move',x,y}
