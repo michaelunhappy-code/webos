@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#f5f7fb">
 <meta name="description" content="连续扫描试卷，校正透视、清理黑笔和红蓝笔。保存后可续拍，多份文档可批量打包为 ZIP。">
-<title>纸简扫描 2.2 · 试卷扫描器</title>
+<title>纸简扫描 2.3 · 试卷扫描器</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%233563fa'/%3E%3Cpath d='M9 15V9H15M25 9H31V15M31 25V31H25M15 31H9V25M7 20H33' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
 :root{--ink:#171f32;--dim:#667188;--muted:#7b879e;--edge:#e2e7f0;--paper:#fff;--wash:#f5f7fb;--blue:#315ff5;--light:#eef3ff;--red:#d6384e;--round:21px;--shadow:0 2px 5px #23386505,0 8px 25px #23386503;--safe:env(safe-area-inset-bottom,0px);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",Arial,sans-serif;color:var(--ink);background:var(--wash);font-size:16px;font-synthesis:weight}
@@ -361,6 +361,7 @@ body:has(.expanded){overflow:hidden}
 @media(max-width:400px){#library .sheetBody{padding-inline:13px}.histRow{gap:3px}.histOpen img{width:44px;height:59px}.histOpen{padding-inline:4px}.histOpen small{font-size:.73rem}.resumeDoc{font-size:.8rem;padding-inline:6px}.resumeDoc .i{display:none}.histOpen em{margin-left:4px;padding:1px 4px}.docMore{width:34px}}
 @media(max-width:360px){.pagesTop{padding-inline:10px;gap:5px}.pagesTop .label{font-size:.9rem}#saveMobile .i{display:none}#saveMobile,#manage{font-size:.8rem}.histOpen small em{display:none}#inkConfig .check{gap:4px}}
 @media(max-height:490px){#library .sheetBody{overflow:auto}#histList{min-height:98px}.histBottom p{display:none}.histBottom{padding-block:8px}.sheetHead{padding-block:7px}.histActions{margin:0}}
+.scanChoices{display:flex;align-items:center;justify-content:center;gap:6px;max-width:100%}.scanChoices .bookMode{color:white;background:#152235dc;border:1px solid #ffffff60;border-radius:18px;padding:5px 10px;min-height:34px;font-size:.8rem;white-space:nowrap}.bookMode[aria-pressed=true]{background:#eaf1ff;color:#234fb5;border-color:#779dfa}.scanChoices .bookMode[aria-pressed=true]{background:#eaf1ff;color:#234fb5}@media(max-width:390px){.scanChoices .modeBar button{padding-inline:9px}.scanChoices .bookMode{padding-inline:7px}}
 </style>
 </head>
 <body>
@@ -431,7 +432,7 @@ body:has(.expanded){overflow:hidden}
         <span id="liveTip" hidden></span>
       </div>
       <div class="captureArea">
-        <div class="modeBar" aria-label="新页面滤镜"><button id="scanMode" aria-pressed="true" data-i="scan">扫描模式</button><button id="cleanMode" aria-pressed="false" data-i="eraser">去手写</button></div>
+        <div class="scanChoices"><button id="bookMode" class="bookMode" aria-pressed="false">书籍双页</button><div class="modeBar" aria-label="新页面滤镜"><button id="scanMode" aria-pressed="true" data-i="scan">扫描模式</button><button id="cleanMode" aria-pressed="false" data-i="eraser">去手写</button></div></div>
         <div class="shootRow">
           <button class="altCtrl" id="album"><span data-i="image"></span>导入图片</button>
           <button id="shutter" class="shutter" aria-label="拍摄试卷" title="拍摄试卷（空格键）"><span data-i="camera"></span></button>
@@ -506,7 +507,7 @@ body:has(.expanded){overflow:hidden}
     <div class="eTools">
       <div class="eTabs"><button data-tab="crop" data-i="crop">裁切</button><button data-tab="filter" data-i="sliders">滤镜</button><button data-tab="paint" data-i="eraser">修擦</button></div>
       <div class="eBody" id="editOptions">
-        <div id="cropTools">
+        <div id="cropTools"><label class="check" style="margin-bottom:10px"><input type="checkbox" id="bookEdit">书籍双页 · 框整本</label>
           <div class="quick"><button id="detect" class="btn soft" data-i="focus">自动识别</button><button id="full" class="btn" data-i="expand">全图</button><button id="rotate" class="btn" data-i="rotate">旋转</button></div>
           <div class="quick" style="margin-top:10px"><button class="btn" id="growCrop">外扩</button><button class="btn" id="shrinkCrop">内收</button><button class="btn" id="undoCrop">撤回</button></div>
           <p class="hint">框选过紧时点「外扩」，过宽时点「内收」。也可拖动四角或边上的圆点。切到「滤镜」即可查看透视校正效果。</p>
@@ -668,7 +669,61 @@ function imageEngine(){
     }
     return score>4.8?best:null
   }
+  // Estimate the envelope of an open book. Each vertical boundary must have
+  // support on its own side; the upper and lower edges must span BOTH leaves.
+  function bookOutline({data,w,h}){
+    if(Math.min(w,h)<45)return null;
+    const val=(x,y)=>{const i=4*(Math.round(y)*w+Math.round(x));return [data[i],data[i+1],data[i+2]]};
+    function line(vertical,reverse){
+      const L=vertical?w:h,B=vertical?h:w,r=Math.max(2,Math.round(L*.011)),rows=[];
+      for(let k=0;k<39;k++){
+        const v=Math.round(B*(.17+.66*k/38)),at=u=>vertical?val(reverse?L-1-u:u,v):val(v,reverse?L-1-u:u);
+        const candidates=[];
+        for(let u=2*r+1;u<L*(vertical?.38:.43);u++){
+          const a=at(u-r),b=at(u+r),c=at(u-2*r),d=at(u+2*r);
+          const lum=p=>(p[0]+2*p[1]+p[2])/4;
+          if(Math.min(lum(b),lum(d))<68)continue;
+          const vec=b.map((n,i)=>n-a[i]),mag=Math.hypot(...vec)/1.732;
+          if(mag<7||vec.reduce((s,n,i)=>s+n*(d[i]-c[i]),0)<mag*mag*1.1)continue;
+          const e=at(u-1),f=at(u+1),sharp=Math.hypot(...f.map((n,i)=>n-e[i]))/1.732;
+          const score=Math.min(1,mag/28)*(.3+.7*Math.min(1,sharp/12))*(1-.65*u/L);
+          if(score<.25)continue;
+          const last=candidates.at(-1);
+          if(last&&u-last.end<r){last.end=u;if(score>last.s){last.y=u;last.s=score}}
+          else candidates.push({x:v,y:u,s:score,end:u});
+          if(candidates.length>=6)break
+        }
+        rows.push(candidates)
+      }
+      const tol=Math.max(2.3,L*.012);let best=null,bestS=0;
+      for(let i=0;i<20;i+=3)for(let j=i+16;j<39;j+=4)for(const a of rows[i])for(const b of rows[j]){
+        const m=(b.y-a.y)/(b.x-a.x);if(Math.abs(m)>.7)continue;
+        const off=a.y-m*a.x;let score=0,lh=0,rh=0,ds=[];
+        for(let z=0;z<39;z++){
+          let win=null,v=.0;
+          for(const p of rows[z]){
+            const delta=p.y-m*p.x-off,wt=p.s*(1-.45*Math.abs(delta)/tol);
+            if(Math.abs(delta)<=tol&&wt>v){v=wt;win=p}
+          }
+          if(win){ds.push(win.y-m*win.x);score+=v;if(z<17)lh++;if(z>21)rh++}
+        }
+        if(lh<6||rh<6||ds.length<22||score<=bestS)continue;
+        ds.sort((a,b)=>a-b);const intercept=ds[Math.floor(ds.length*.20)]-1;
+        bestS=score;best=reverse?[-m,L-1-intercept]:[m,intercept]
+      }
+      return best
+    }
+    const l=line(true,false),r=line(true,true),t=line(false,false),b=line(false,true);
+    if(!l||!r||!t||!b)return null;
+    const join=(a,b)=>{const x=(a[0]*b[1]+a[1])/(1-a[0]*b[0]);return [x/(w-1),(b[0]*x+b[1])/(h-1)]};
+    let q=[join(l,t),join(r,t),join(r,b),join(l,b)];
+    if(q.some(p=>p.some(n=>n<-.055||n>1.055)))return null;
+    q=q.map(p=>p.map(n=>clamp(n,0,1)));
+    if(!good(q)||Math.max(q[0][0],q[3][0])>.39||Math.min(q[1][0],q[2][0])<.61||area(q)<.19)return null;
+    return q
+  }
   function detect(input){
+    if(input.book)return bookOutline(input);
     const {data,w,h,fast=false}=input;
     if(Math.min(w,h)<55)return null;
     const lum=new Uint8Array(w*h);
@@ -1363,7 +1418,7 @@ const pressed=(el,b)=>el.setAttribute('aria-pressed',String(Boolean(b)));
 const smallScreen=matchMedia('(max-width:790px)');
 const freshQuad=()=>[[0,0],[1,0],[1,1],[0,1]];
 const modeName={raw:'原图',scan:'扫描模式',clean:'去手写'};
-const defaultCfg=()=>({q:freshQuad(),rot:0,mode:prefs.mode,strength:65,blue:true,red:true,black:true,blackLevel:2,pencil:0,marks:[]});
+const defaultCfg=()=>({q:freshQuad(),book:!!prefs.book,rot:0,mode:prefs.mode,strength:65,blue:true,red:true,black:true,blackLevel:2,pencil:0,marks:[]});
 const noteKey='paperscan.prefs.v1:'+location.pathname.replace(/index\.html$/,'');
 const prefs={mode:'scan',multi:true,auto:true,layout:'grid',last:'',size:'a4',quality:'hd'};
 try{Object.assign(prefs,JSON.parse(localStorage.getItem(noteKey)||'{}'))}catch{}
@@ -1449,11 +1504,11 @@ async function decode(blob,limit=4096){
 }
 function pixels(c){return {data:ctx(c,true).getImageData(0,0,c.width,c.height).data,w:c.width,h:c.height}}
 function fromPixels(d,w,h,c=canvas()){c.width=w;c.height=h;ctx(c).putImageData(new ImageData(d,w,h),0,0);return c}
-async function detectImage(img,fast=false){
+async function detectImage(img,fast=false,book=!!prefs.book){
   const W=img.videoWidth||img.width,H=img.videoHeight||img.height,s=Math.min(1,(fast?300:760)/Math.max(W,H));
   if(!(W&&H))return null;
   const temp=drawPixels(img,Math.max(2,Math.round(W*s)),Math.max(2,Math.round(H*s))),arg=pixels(temp);
-  release(temp);return compute('detect',{...arg,fast})
+  release(temp);return compute('detect',{...arg,fast,book})
 }
 function transformFor(cfg){const m=core.matrix(core.ordered(cfg));return {m,inv:core.inverse(m)}}
 function strokeOn(g,raw,inv,stroke,w,h){
@@ -1831,7 +1886,7 @@ async function addPhoto(blob,custom=null){
   const src=await decode(blob,(custom?.mode||prefs.mode)==='clean'?2100:1500);
   try{
     const cfg=custom||defaultCfg(),id=uid();
-    if(!custom&&prefs.auto)cfg.q=await detectImage(src)||freshQuad();
+    if(!custom&&prefs.auto)cfg.q=await detectImage(src,false,cfg.book)||freshQuad();
     const thumb=await thumbnail(src,cfg);
     const next={...doc,pages:[...doc.pages,{id,thumb,cfg}]};
     if(!doc.pages.length&&doc.name==='未命名试卷'){
@@ -1869,6 +1924,7 @@ window.addEventListener('paste',e=>{if(!modalOpen()&&!busy&&e.clipboardData?.fil
 let stream=null,facing='environment',camSeq=0,connecting=false,wasOn=false,torch=false,liveTimer=0,probePending=false,pausedForEditor=false;
 const video=$('lens');
 function updateCameraControls(){
+  pressed($('bookMode'),prefs.book);
   pressed($('autoCrop'),prefs.auto);pressed($('multi'),prefs.multi);
   $('multiText').textContent=prefs.multi?'连续扫描':'单页精修';
   $('multi').title=prefs.multi?'连续扫描，拍摄后留在相机':'单页精修，拍摄后立即框选';
@@ -1883,6 +1939,7 @@ function setMode(mode){
 }
 $('scanMode').onclick=()=>setMode('scan');$('cleanMode').onclick=()=>setMode('clean');
 $('multi').onclick=()=>{prefs.multi=!prefs.multi;updateCameraControls();toast(prefs.multi?'连续扫描已开启，拍完可直接翻页':'单页精修已开启，拍完立即框选')};
+$('bookMode').onclick=()=>{prefs.book=!prefs.book;if(prefs.book)prefs.auto=true;showQuad(null);updateCameraControls();toast(prefs.book?'双页模式：让书脊接近画面中央，左右书边都入镜':'已切回单页扫描')};
 $('autoCrop').onclick=()=>{prefs.auto=!prefs.auto;updateCameraControls();if(!prefs.auto)showQuad(null);toast(prefs.auto?'新页面会自动识别试卷边缘':'新页面将保留全图')};
 function idleCam(lead,hint){
   $('camera').classList.remove('live');$('camLead').textContent=lead;$('camHint').textContent=hint;$('liveTip').hidden=true;
@@ -1915,7 +1972,7 @@ async function liveProbe(seq){
   if(!stream||seq!==camSeq)return;
   if(prefs.auto&&!probePending&&!busy&&!modalOpen()&&!document.hidden&&video.readyState>=2){
     probePending=true;
-    try{const q=await detectImage(video,true);if(seq===camSeq&&prefs.auto)trackEdges(q)}catch{}finally{probePending=false}
+    try{const book=!!prefs.book;const q=await detectImage(video,true,book);if(seq===camSeq&&prefs.auto&&book===!!prefs.book)trackEdges(q)}catch{}finally{probePending=false}
   }
   if(seq===camSeq)liveTimer=setTimeout(()=>liveProbe(seq),320)
 }
@@ -2124,6 +2181,7 @@ $$('[data-level]').forEach(b=>b.onclick=()=>{ed.cfg.blackLevel=+b.dataset.level;
 $('showPen').onclick=()=>{ed.showPen=!ed.showPen;refreshInk()};
 $('compare').onclick=()=>{if(!ed||ed.waiting)return;ed.compare=!ed.compare;pressed($('compare'),ed.compare);paintPreview()};
 function renderCrop(){
+  $('bookEdit').checked=!!ed.cfg.book;
   $("undoCrop").disabled=!ed.crops.length;
   clearTimeout(drawTimer);ed.token++;ed.waiting=false;$('waiting').hidden=true;
   const {src,cfg}=ed,r=cfg.rot;
@@ -2168,7 +2226,8 @@ $('shrinkCrop').onclick=()=>adjustCrop(1/1.035);
 $('undoCrop').onclick=()=>{if(ed.crops.length){Object.assign(ed.cfg,ed.crops.pop());renderCrop()}};
 $('rotate').onclick=()=>{rememberCrop();ed.cfg.rot=(ed.cfg.rot+1)%4;renderCrop()};
 $('full').onclick=()=>{rememberCrop();ed.cfg.q=freshQuad();fitBoard()};
-$('detect').onclick=()=>run(async()=>{const self=ed;const q=await detectImage(ed.src);if(self!==ed)return;if(!q){toast('没有识别到完整边缘，请拖动四角框选');return}rememberCrop();ed.cfg.q=q;fitBoard()});
+$('detect').onclick=()=>run(async()=>{const self=ed;const book=!!self.cfg.book,ticket=self.bookTicket=(self.bookTicket||0)+1;const q=await detectImage(ed.src,false,book);if(self!==ed||ticket!==ed.bookTicket)return;if(!q&&book){rememberCrop();ed.cfg.q=freshQuad();fitBoard();toast('双页外沿不完整，已保留全图，可拖动四角');return}if(!q){toast('没有识别到完整边缘，请拖动四角框选');return}rememberCrop();ed.cfg.q=q;fitBoard()});
+$('bookEdit').onchange=()=>{ed.cfg.book=$('bookEdit').checked;$('detect').click()};
 function zoomTo(level,cx,cy){
   if(!ed)return;const v=ed.view,s=clamp(level,1,7),k=s/v.s,br=board.getBoundingClientRect();
   const dx=cx==null?0:cx-br.left-br.width/2,dy=cy==null?0:cy-br.top-(br.height-57)/2;
@@ -2421,7 +2480,7 @@ function verifiedCfg(c){
     if(!['erase','restore'].includes(m?.type)||!Number.isFinite(m.rx)||!Number.isFinite(m.ry)||!Array.isArray(m.pts)||!m.pts.length||!m.pts.every(p=>Array.isArray(p)&&p.length===2&&p.every(x=>Number.isFinite(x)&&x>=-.01&&x<=1.01)))bad();
     return {type:m.type,rx:m.rx,ry:m.ry,pts:m.pts}
   });
-  return {q:c.q,rot:c.rot,mode:c.mode,strength:c.strength,pencil:c.pencil,red:!!c.red,blue:!!c.blue,black:typeof c.black==='boolean'?c.black:c.mode!=='clean',blackLevel:[1,2,3].includes(c.blackLevel)?c.blackLevel:2,marks}
+  return {q:c.q,book:!!c.book,rot:c.rot,mode:c.mode,strength:c.strength,pencil:c.pencil,red:!!c.red,blue:!!c.blue,black:typeof c.black==='boolean'?c.black:c.mode!=='clean',blackLevel:[1,2,3].includes(c.blackLevel)?c.blackLevel:2,marks}
 }
 async function parseBackup(file){
   const off=magic.length+4;
